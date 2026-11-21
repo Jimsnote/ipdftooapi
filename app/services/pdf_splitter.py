@@ -57,7 +57,10 @@ class PDFSplitter:
         if len(ranges_str) > MAX_RANGE_VALUE_LEN:
             raise ValueError("拆分区间内容过长（最多 4096 字符），请精简后重试")
         output_paths = []
-        parts = [p.strip() for p in ranges_str.split(",") if p.strip()]
+        normalized_ranges = ranges_str.translate(
+            str.maketrans({"，": ",", "、": ",", "－": "-", "–": "-", "—": "-"})
+        )
+        parts = [p.strip() for p in normalized_ranges.split(",") if p.strip()]
         if len(parts) > MAX_RANGE_PARTS:
             raise ValueError(
                 f"拆分区间过多（{len(parts)} 个 > 上限 {MAX_RANGE_PARTS} 个），请减少区间后重试"
@@ -65,7 +68,7 @@ class PDFSplitter:
 
         for idx, part in enumerate(parts):
             if "-" in part:
-                start, end = part.split("-")
+                start, end = part.split("-", 1)
                 try:
                     start_num = int(start)
                     end_num = int(end)

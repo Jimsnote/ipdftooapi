@@ -107,15 +107,20 @@ class WordConverter:
             pdf_files = [f for f in os.listdir(output_dir) if f.endswith(".pdf")]
             if pdf_files:
                 expected_output = os.path.join(output_dir, pdf_files[0])
-            elif self.input_path.lower().endswith(".docx"):
-                # 部分 OOXML 文件能被 python-docx 读取、却不能被 LibreOffice
-                # 直接加载。先重存规范包，再仅对这类无产物任务重试一次。
-                from docx import Document
-
-                normalized_path = os.path.join(output_dir, f"{base_name}.normalized.docx")
+            elif self.input_path.lower().endswith((".docx", ".pptx")):
+                # DOCX/PPTX 都是 OOXML：重存可修复部分不规范包，再仅对无产物任务重试一次。
+                normalized_ext = ".docx" if self.input_path.lower().endswith(".docx") else ".pptx"
+                normalized_path = os.path.join(output_dir, f"{base_name}.normalized{normalized_ext}")
                 normalized_pdf = os.path.join(output_dir, f"{base_name}.normalized.pdf")
                 try:
-                    Document(self.input_path).save(normalized_path)
+                    if normalized_ext == ".docx":
+                        from docx import Document
+
+                        Document(self.input_path).save(normalized_path)
+                    else:
+                        from pptx import Presentation
+
+                        Presentation(self.input_path).save(normalized_path)
                     retry_cmd = [
                         libreoffice,
                         "--headless",

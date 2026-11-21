@@ -1,4 +1,5 @@
 import base64
+import io
 import math
 import os
 import re
@@ -362,11 +363,82 @@ def _patch_easyofd_ctm_font_size() -> None:
     logger.info("已应用 easyofd CTM 字号缩放补丁")
 
 
+def _normalize_boundary_whitespace(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "@Boundary" and isinstance(item, str):
+                value[key] = " ".join(item.split())
+            else:
+                _normalize_boundary_whitespace(item)
+    elif isinstance(value, list):
+        for item in value:
+            _normalize_boundary_whitespace(item)
+    return value
+
+
+def _patch_easyofd_parser_robustness() -> None:
+    try:
+        from easyofd.parser_ofd.file_docres_parser import DocumentResFileParser
+        from easyofd.parser_ofd.file_parser_base import FileParserBase
+        from easyofd.parser_ofd.file_publicres_parser import PublicResFileParser
+    except Exception as e:  # pragma: no cover
+        logger.warning(f"easyofd 解析器导入失败，跳过容错补丁: {e}")
+        return
+
+    if not getattr(FileParserBase.__init__, "_ipdftoo_boundary_patched", False):
+        original_init = FileParserBase.__init__
+
+        def init_with_normalized_boundaries(self, xml_obj):
+            original_init(self, _normalize_boundary_whitespace(xml_obj))
+
+        init_with_normalized_boundaries._ipdftoo_boundary_patched = True
+        FileParserBase.__init__ = init_with_normalized_boundaries
+
+    if not getattr(DocumentResFileParser.__init__, "_ipdftoo_empty_res_patched", False):
+        original_res_init = DocumentResFileParser.__init__
+
+        def init_empty_document_res(self, xml_obj):
+            original_res_init(self, xml_obj or {"ofd:Res": {}})
+
+        init_empty_document_res._ipdftoo_empty_res_patched = True
+        DocumentResFileParser.__init__ = init_empty_document_res
+        logger.info("已应用 easyofd 空文档资源兼容补丁")
+
+    if not getattr(PublicResFileParser.__init__, "_ipdftoo_empty_res_patched", False):
+        original_public_init = PublicResFileParser.__init__
+
+        def init_empty_public_res(self, xml_obj):
+            original_public_init(self, xml_obj or {"ofd:Res": {}})
+
+        init_empty_public_res._ipdftoo_empty_res_patched = True
+        PublicResFileParser.__init__ = init_empty_public_res
+        logger.info("已应用 easyofd 空公共资源兼容补丁")
+
+
+def _without_custom_tag_xml(ofd_b64: str) -> str:
+    data = base64.b64decode(ofd_b64)
+    with zipfile.ZipFile(io.BytesIO(data)) as source:
+        custom_tags = [
+            item for item in source.infolist()
+            if re.search(r"(?:^|/)Tags/CustomTag\.xml$", item.filename, re.I)
+        ]
+        if not custom_tags:
+            return ofd_b64
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as target:
+            for item in source.infolist():
+                if item not in custom_tags:
+                    target.writestr(item, source.read(item.filename))
+    logger.info("已跳过不参与渲染的 CustomTag.xml")
+    return str(base64.b64encode(output.getvalue()), "utf-8")
+
+
 _patch_easyofd_signature_assert()
 _patch_easyofd_cmp_offset()
 _patch_easyofd_font()
 _patch_easyofd_fetch_cell_info()
 _patch_easyofd_ctm_font_size()
+_patch_easyofd_parser_robustness()
 
 
 def _is_plain_rect(abbr: str) -> bool:
@@ -926,6 +998,7 @@ class OFDConverter:
             with open(input_path, "rb") as f:
                 ofd_b64 = str(base64.b64encode(f.read()), "utf-8")
 
+            ofd_b64 = _without_custom_tag_xml(ofd_b64)
             self._ofd.read(ofd_b64, save_xml=False)
             # 在 to_pdf 前提取模板背景（to_pdf/del_data 后数据即释放）
             fill_rects = _extract_fill_rects(self._ofd.data)
@@ -981,6 +1054,7 @@ class OFDConverter:
             with open(input_path, "rb") as f:
                 ofd_b64 = str(base64.b64encode(f.read()), "utf-8")
 
+            ofd_b64 = _without_custom_tag_xml(ofd_b64)
             self._ofd.read(ofd_b64, save_xml=False)
             img_list = self._ofd.to_jpg()
             self._ofd.del_data()

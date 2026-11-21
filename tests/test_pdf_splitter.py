@@ -54,3 +54,14 @@ def test_split_fixed():
 def test_unknown_mode_raises():
     with pytest.raises(ValueError):
         _split("bogus", "", 2)
+
+
+def test_ranges_support_chinese_punctuation():
+    paths, _ = _split("ranges", "1－2，3", 4)
+
+    assert [len(PdfReader(path).pages) for path in paths] == [2, 1]
+
+
+def test_ranges_extra_hyphen_has_friendly_error():
+    with pytest.raises(ValueError, match="页码区间格式无效"):
+        _split("ranges", "1-2-3", 4)
