@@ -52,3 +52,29 @@ def test_pptx_resave_retry_when_libreoffice_produces_no_output(tmp_path, monkeyp
     assert output_path.read_bytes().startswith(b"%PDF-")
     assert calls == [str(input_path), str(tmp_path / "input.normalized.pptx")]
     assert not (tmp_path / "input.normalized.pptx").exists()
+
+
+def test_crc_damaged_docx_maps_to_422_without_silent_repair(tmp_path, monkeypatch):
+    import zipfile
+    import pytest
+    from app.core.exceptions import PDFProcessingError
+
+    input_path = tmp_path / "damaged.docx"
+    payload = b"JPEG-DATA-MARKER"
+    with zipfile.ZipFile(input_path, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/media/image1.jpeg", payload)
+    damaged = bytearray(input_path.read_bytes())
+    position = damaged.index(payload)
+    damaged[position] ^= 0xFF
+    input_path.write_bytes(damaged)
+    monkeypatch.setattr(
+        word_converter, "_find_libreoffice", lambda: pytest.fail("损坏文件不应进入转换")
+    )
+
+    with pytest.raises(PDFProcessingError) as exc_info:
+        word_converter.WordConverter(str(input_path)).convert(str(tmp_path / "out.pdf"))
+
+    assert exc_info.value.status_code == 422
+    assert "损坏" in exc_info.value.detail
+    assert not (tmp_path / "out.pdf").exists()

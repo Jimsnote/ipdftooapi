@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import zipfile
+from app.core.exceptions import PDFProcessingError
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -28,6 +30,22 @@ def _find_libreoffice() -> str:
     raise RuntimeError(
         "LibreOffice not found. Please install it: sudo apt install -y libreoffice"
     )
+
+
+def _validate_ooxml_package(input_path: str) -> None:
+    if not input_path.lower().endswith((".docx", ".pptx")):
+        return
+    try:
+        with zipfile.ZipFile(input_path) as archive:
+            damaged_entry = archive.testzip()
+    except zipfile.BadZipFile as error:
+        raise PDFProcessingError(
+            "Office 文档内容已损坏，请用 Office 打开后另存为新文件再重试"
+        ) from error
+    if damaged_entry:
+        raise PDFProcessingError(
+            "Office 文档中的图片或资源已损坏，请用 Office 打开后另存为新文件再重试"
+        )
 
 
 def _run_libreoffice(cmd: list) -> subprocess.CompletedProcess:
@@ -74,6 +92,7 @@ class WordConverter:
         Returns:
             Absolute path to the generated PDF.
         """
+        _validate_ooxml_package(self.input_path)
         libreoffice = _find_libreoffice()
         output_dir = os.path.dirname(os.path.abspath(output_path))
         os.makedirs(output_dir, exist_ok=True)
@@ -133,6 +152,10 @@ class WordConverter:
                     _run_libreoffice(retry_cmd)
                     if os.path.exists(normalized_pdf):
                         expected_output = normalized_pdf
+                except zipfile.BadZipFile as error:
+                    raise PDFProcessingError(
+                        "Office 文档内容已损坏，请用 Office 打开后另存为新文件再重试"
+                    ) from error
                 finally:
                     if os.path.exists(normalized_path):
                         os.remove(normalized_path)

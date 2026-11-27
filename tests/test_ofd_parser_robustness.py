@@ -2,7 +2,7 @@ import base64
 import io
 import zipfile
 
-from app.services.ofd_converter import _without_custom_tag_xml
+from app.services.ofd_converter import _without_non_render_metadata_xml
 
 
 def test_boundary_accepts_repeated_whitespace_without_changing_text():
@@ -39,25 +39,31 @@ def test_empty_public_resource_has_no_fonts_or_drawparams():
     assert PublicResFileParser(None)() == {"font": {}, "drawparams": {}}
 
 
-def test_custom_tag_xml_is_excluded_without_touching_other_entries():
+def test_non_render_metadata_xml_is_excluded_without_touching_other_entries():
     source = io.BytesIO()
     with zipfile.ZipFile(source, "w") as z:
         z.writestr("OFD.xml", "<ofd:OFD xmlns:ofd='http://www.ofdspec.org/2016'/>")
         z.writestr("Doc_0/Pages/Page_0/Content.xml", b"page-content")
         z.writestr("Doc_0/Tags/CustomTag.xml", b"<invalid:tag")
+        z.writestr("Doc_0/Tags/Tag_Certificate.xml", "<cert:有效期（起始）/>".encode())
+        z.writestr("Doc_1/CustomTag/CustomTag.xml", "<yh:有效期（起始）/>".encode())
+        z.writestr("Doc_0/Tags/Other.xml", b"other-metadata")
         z.writestr("Doc_0/Signs/Signatures.xml", b"signature-data")
 
     encoded = base64.b64encode(source.getvalue()).decode()
-    result = base64.b64decode(_without_custom_tag_xml(encoded))
+    result = base64.b64decode(_without_non_render_metadata_xml(encoded))
     with zipfile.ZipFile(io.BytesIO(result)) as z:
         assert "Doc_0/Tags/CustomTag.xml" not in z.namelist()
+        assert "Doc_0/Tags/Tag_Certificate.xml" not in z.namelist()
+        assert "Doc_1/CustomTag/CustomTag.xml" not in z.namelist()
+        assert z.read("Doc_0/Tags/Other.xml") == b"other-metadata"
         assert z.read("Doc_0/Pages/Page_0/Content.xml") == b"page-content"
         assert z.read("Doc_0/Signs/Signatures.xml") == b"signature-data"
 
 
-def test_ofd_without_custom_tag_keeps_original_base64():
+def test_ofd_without_non_render_metadata_keeps_original_base64():
     source = io.BytesIO()
     with zipfile.ZipFile(source, "w") as z:
         z.writestr("OFD.xml", "<ofd:OFD/>")
     encoded = base64.b64encode(source.getvalue()).decode()
-    assert _without_custom_tag_xml(encoded) == encoded
+    assert _without_non_render_metadata_xml(encoded) == encoded

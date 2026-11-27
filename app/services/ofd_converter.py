@@ -415,21 +415,28 @@ def _patch_easyofd_parser_robustness() -> None:
         logger.info("已应用 easyofd 空公共资源兼容补丁")
 
 
-def _without_custom_tag_xml(ofd_b64: str) -> str:
+_NON_RENDER_METADATA_XML = (
+    re.compile(r"^Doc_\d+/Tags/CustomTag\.xml$", re.I),
+    re.compile(r"^Doc_\d+/Tags/Tag_Certificate\.xml$", re.I),
+    re.compile(r"^Doc_\d+/CustomTag/CustomTag\.xml$", re.I),
+)
+
+
+def _without_non_render_metadata_xml(ofd_b64: str) -> str:
     data = base64.b64decode(ofd_b64)
     with zipfile.ZipFile(io.BytesIO(data)) as source:
-        custom_tags = [
+        metadata_files = [
             item for item in source.infolist()
-            if re.search(r"(?:^|/)Tags/CustomTag\.xml$", item.filename, re.I)
+            if any(pattern.match(item.filename) for pattern in _NON_RENDER_METADATA_XML)
         ]
-        if not custom_tags:
+        if not metadata_files:
             return ofd_b64
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as target:
             for item in source.infolist():
-                if item not in custom_tags:
+                if item not in metadata_files:
                     target.writestr(item, source.read(item.filename))
-    logger.info("已跳过不参与渲染的 CustomTag.xml")
+    logger.info("已跳过不参与渲染的元数据 XML：%d 个", len(metadata_files))
     return str(base64.b64encode(output.getvalue()), "utf-8")
 
 
@@ -998,7 +1005,7 @@ class OFDConverter:
             with open(input_path, "rb") as f:
                 ofd_b64 = str(base64.b64encode(f.read()), "utf-8")
 
-            ofd_b64 = _without_custom_tag_xml(ofd_b64)
+            ofd_b64 = _without_non_render_metadata_xml(ofd_b64)
             self._ofd.read(ofd_b64, save_xml=False)
             # 在 to_pdf 前提取模板背景（to_pdf/del_data 后数据即释放）
             fill_rects = _extract_fill_rects(self._ofd.data)
@@ -1054,7 +1061,7 @@ class OFDConverter:
             with open(input_path, "rb") as f:
                 ofd_b64 = str(base64.b64encode(f.read()), "utf-8")
 
-            ofd_b64 = _without_custom_tag_xml(ofd_b64)
+            ofd_b64 = _without_non_render_metadata_xml(ofd_b64)
             self._ofd.read(ofd_b64, save_xml=False)
             img_list = self._ofd.to_jpg()
             self._ofd.del_data()

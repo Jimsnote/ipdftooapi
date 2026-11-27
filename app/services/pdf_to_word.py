@@ -70,7 +70,35 @@ def _patch_pdf2docx_zero_area_text() -> None:
     RawPageFitz._preprocess_text = preprocess_text_safe
 
 
+def _patch_pdf2docx_pixmap_colorspace() -> None:
+    """pdf2docx 直接输出 PNG，遇到 CMYK 等颜色空间时先归一到 RGB。"""
+    from pdf2docx.image.ImagesExtractor import ImagesExtractor
+
+    if getattr(ImagesExtractor._to_raw_dict, "_ipdftoo_pixmap_patched", False):
+        return
+
+    original_to_raw_dict = ImagesExtractor._to_raw_dict
+
+    def to_raw_dict_safe(image, bbox):
+        try:
+            return original_to_raw_dict(image, bbox)
+        except Exception as error:
+            message = str(error).lower()
+            if "colorspace" not in message and "pixmap must be grayscale or rgb" not in message:
+                raise
+            import pymupdf as fitz
+
+            normalized = fitz.Pixmap(fitz.csRGB, image)
+            if image.alpha and not normalized.alpha:
+                normalized = fitz.Pixmap(normalized, 1)
+            return original_to_raw_dict(normalized, bbox)
+
+    to_raw_dict_safe._ipdftoo_pixmap_patched = True
+    ImagesExtractor._to_raw_dict = staticmethod(to_raw_dict_safe)
+
+
 _patch_pdf2docx_zero_area_text()
+_patch_pdf2docx_pixmap_colorspace()
 
 
 class PDFToWordConverter:
