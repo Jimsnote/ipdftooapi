@@ -28,6 +28,7 @@ import zipfile
 
 import fitz
 
+from app.config import settings
 from app.core.logger import get_logger
 from app.services.ofd_converter import OFDConverter
 
@@ -59,9 +60,8 @@ CROP_PAD_PT = 6.0
 CROP_MIN_BBOX_WIDTH = 20.0
 
 # 每 worker 进程的转换并发上限（全局上限 = 本值 × gunicorn workers 数；
-# 2026-10-09 workers 1→2 后从 2 收紧为 1，全局转换并发保持 2 不变，
-# 内存预算与旧单 worker × 2 方案持平）
-_CONCURRENCY = 1
+# 4C4G × 2 workers 下默认每 worker 1 → 全局转换并发 2）
+_CONCURRENCY = max(1, settings.OFD_WORKER_CONCURRENCY)
 _semaphore = asyncio.Semaphore(_CONCURRENCY)
 
 

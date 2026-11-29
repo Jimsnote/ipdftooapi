@@ -68,6 +68,15 @@ class Settings(BaseSettings):
     OCR_MIN_IMG_DIM: int = 200
     OCR_ENGINE: str = "onnxruntime"  # "onnxruntime" (Linux) | "mkldnn_false" (Windows local test)
 
+    # 4C4G × 双 Gunicorn worker 全机并发预算（start_ocr.sh --workers 2）
+    # - OFD/Visa 为进程内每 worker 信号量，设 1 时全机并发上限 = 2；
+    # - OCR/CAJ 通过 CrossProcessLock 跨 worker 全局串行 = 1。
+    OFD_WORKER_CONCURRENCY: int = 1
+    VISA_WORKER_CONCURRENCY: int = 1
+    CONCURRENCY_LOCK_DIR: str = os.path.abspath(
+        "/app/temp/.locks" if os.path.exists("/app/temp") else "./temp/.locks"
+    )
+
     # 匿名用户调研（独立 SQLite，部署 archive 不覆盖 data/）
     SURVEY_DB_PATH: str = os.path.abspath(
         "/app/data/survey.db" if os.path.exists("/app/data") else "./data/survey.db"

@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from app.config import settings
 from app.core.logger import get_logger
 from app.services import visa_fill
 from app.services.visa_fill import (
@@ -30,8 +31,8 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
-# 单 worker 前提下的进程级并发上限（与 ofd_validator 同规格，扩容前必须重估）
-_CONCURRENCY = 2
+# 4C4G × 2 workers 下每 worker 上限 1 → 全机并发上限 2（原硬编码 2 在双 worker 下为 4）
+_CONCURRENCY = max(1, settings.VISA_WORKER_CONCURRENCY)
 _semaphore = asyncio.Semaphore(_CONCURRENCY)
 
 MSG_UNKNOWN_TEMPLATE = "暂不支持该表格模板"

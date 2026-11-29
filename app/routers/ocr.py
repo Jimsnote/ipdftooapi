@@ -1,11 +1,12 @@
 """OCR router: scan-to-pdf 端点 + 下载。"""
 import os
-import threading
 
 import fitz
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse
 
+from app.config import settings
+from app.core.concurrency import CrossProcessLock
 from app.core.file_security import (
     make_task_dir,
     safe_join,
@@ -27,8 +28,8 @@ os.makedirs(TEMP_DIR, exist_ok=True)
 OCR_EXTS = (".pdf", ".png", ".jpg", ".jpeg", ".webp")
 IMG_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
-# 全局锁：限并发=1，防 2GB 服务器 OOM
-_ocr_lock = threading.Lock()
+# 跨 Gunicorn worker 全局锁：限全机并发=1，防 4C4G 服务器 PaddleOCR/ONNX 峰值叠加 OOM
+_ocr_lock = CrossProcessLock("ocr", settings.CONCURRENCY_LOCK_DIR)
 
 
 def _pdf_to_images(pdf_path: str, task_dir: str):

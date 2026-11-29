@@ -391,16 +391,20 @@ async def unlock_pdf(
         raise_processing_error(e)
 
 
+def _analyze_pdf_pages(input_path: str) -> int:
+    remover = PDFPageRemover(input_path)
+    return remover.total_pages
+
+
 @router.post("/analyze", summary="Analyze a PDF file and return page count")
 async def analyze_pdf(file: UploadFile = File(...)):
     validate_pdf(file)
     task_id, task_dir = make_task_dir(TEMP_DIR)
 
-    input_path = save_pdf(file, task_dir)
+    input_path = await run_in_threadpool(save_pdf, file, task_dir)
 
     try:
-        remover = PDFPageRemover(input_path)
-        total_pages = remover.total_pages
+        total_pages = await run_in_threadpool(_analyze_pdf_pages, input_path)
         return {
             "task_id": task_id,
             "total_pages": total_pages,

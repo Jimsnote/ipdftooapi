@@ -1,5 +1,6 @@
 import os
 from fastapi import APIRouter, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from app.core.errors import friendly_detail
@@ -23,7 +24,7 @@ async def render_id_photo(payload: IDPhotoRenderRequest):
     output_path = safe_join(task_dir, "id_photo_layout.pdf")
 
     try:
-        IDPhotoRendererService.render_to_file(payload, output_path)
+        await run_in_threadpool(IDPhotoRendererService.render_to_file, payload, output_path)
     except ValueError as e:
         # 审计 P3 英文错误族：业务中文文案原样返回；库层英文
         # （"Coordinate 'right' is less than 'left'" 等）给通用兜底

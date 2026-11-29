@@ -20,6 +20,8 @@ import shutil
 import subprocess
 from typing import Optional, Tuple
 
+from app.config import settings
+from app.core.concurrency import CrossProcessLock
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -29,8 +31,8 @@ MAX_CAJ_SIZE = 100 * 1024 * 1024  # 100MB（大 CAJ 的 JBIG 解码内存峰值�
                                   # 首版保守对齐 iloveofd 免费档；压测后再放宽）
 CONVERT_TIMEOUT_SECONDS = 120
 
-# 并发限制（对抗自查：与 OFD 转换防护对齐，防止多个大文件解码内存峰值叠加）
-_SEM = asyncio.Semaphore(1)
+# 跨 Gunicorn worker 全局互斥（4C4G 下防止多 worker 同时 JBIG 解码大文件叠加内存峰值）
+_caj_lock = CrossProcessLock("caj", settings.CONCURRENCY_LOCK_DIR)
 
 _VENDOR_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "vendor", "caj2pdf")
@@ -143,9 +145,9 @@ async def convert_caj_to_pdf(
             ftype,
         )
 
-    # CAJ / C8 / HN → caj2pdf 子进程转换
+    # CAJ / C8 / HN → caj2pdf 子进程转换（跨 worker 全局串行）
     loop = asyncio.get_running_loop()
-    async with _SEM:
+    async with _caj_lock.async_acquire():
         ok, msg = await loop.run_in_executor(
             None, _run_convert, input_path, output_path
         )

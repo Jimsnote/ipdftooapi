@@ -45,4 +45,8 @@ python-docx==1.1.2      # Word document generation
 # alembic==1.13.0         # Migrations
 markitdown[docx,pptx,xlsx,xls]==0.1.6  # Microsoft Office to Markdown
 openpyxl>=3.1,<4          # 发票批量提取 Excel 导出（此前仅经 markitdown[xlsx] 传递安装，显式声明）
+
+# ---- CAJ 转 PDF（vendored caj2pdf 子进程）----
+# 生产 62.234.0.16 实测与 caj_converter.py 注释统一锁定 1.28.6（caj2pdf/utils.py 依赖 PyPDF2.generic）
+PyPDF2==1.28.6
 # psycopg2-binary==2.9.0  # PostgreSQL driver

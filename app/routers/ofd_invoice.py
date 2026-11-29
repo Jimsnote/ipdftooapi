@@ -11,11 +11,12 @@ import os
 from typing import List
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from app.models.schemas import TaskResponse
 from app.services.invoice_merger import InvoiceMerger
-from app.services.invoice_merge_shared import OFD_INVOICE_LOCK, convert_ofd_batch
+from app.services.invoice_merge_shared import convert_ofd_batch_async
 from app.core.logger import get_logger
 from app.core.file_security import get_task_dir, make_task_dir, safe_join, save_upload_file
 
@@ -34,7 +35,7 @@ VALID_PER_PAGE = {1, 2, 4, 6, 9}
 
 
 @router.post("/analyze", summary="上传 OFD 发票并转换为 PDF，返回尺寸信息")
-def analyze_ofd_invoices(files: List[UploadFile] = File(...)):
+async def analyze_ofd_invoices(files: List[UploadFile] = File(...)):
     if len(files) > MAX_OFD_FILES:
         raise HTTPException(status_code=400, detail=f"最多上传 {MAX_OFD_FILES} 张 OFD 发票")
     # 审计 L4：空文件列表此前返回 200 空结果，对齐为 400
@@ -43,45 +44,46 @@ def analyze_ofd_invoices(files: List[UploadFile] = File(...)):
 
     task_id, task_dir = make_task_dir(TEMP_DIR)
 
-    saved_paths: List[str] = []
+    ofd_items = []
     original_names: List[str] = []
     for index, f in enumerate(files):
         path = save_upload_file(
             f,
-            safe_join(task_dir, f"invoice_{index + 1:03d}.ofd"),
+            safe_join(task_dir, f"input_{index + 1:03d}.ofd"),
             MAX_OFD_SIZE,
             OFD_EXTENSIONS,
         )
-        saved_paths.append(path)
+        ofd_items.append((index, path))
         original_names.append(f.filename or f"invoice_{index + 1:03d}.ofd")
 
-    with OFD_INVOICE_LOCK:
-        try:
-            # 全新独立批次：全局序号 = 0..N-1（产物 invoice_001..NNN.pdf）
-            pdf_paths = convert_ofd_batch(
-                task_dir, list(enumerate(saved_paths)), original_names
-            )
-            merger = InvoiceMerger()
-            infos = merger.analyze(pdf_paths)
+    try:
+        # 切换为进程池异步转换链（隔离 easyofd 崩溃 + 60s 超时 + 真取消）
+        await convert_ofd_batch_async(task_dir, ofd_items, original_names)
+        pdf_paths = [
+            safe_join(task_dir, f"invoice_{i + 1:03d}.pdf")
+            for i in range(len(ofd_items))
+        ]
+        merger = InvoiceMerger()
+        infos = await run_in_threadpool(merger.analyze, pdf_paths)
 
-            return {
-                "task_id": task_id,
-                "invoices": [
-                    {
-                        "filename": original_names[idx] if idx < len(original_names) else info.filename,
-                        "width": round(info.original_width, 1),
-                        "height": round(info.original_height, 1),
-                        "page_count": info.page_count,
-                    }
-                    for idx, info in enumerate(infos)
-                ],
-                "total_count": len(infos),
-            }
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"OFD invoice analyze task {task_id} failed: {e}")
-            raise HTTPException(status_code=500, detail="OFD 发票处理失败，请重试或更换文件")
+        return {
+            "task_id": task_id,
+            "invoices": [
+                {
+                    "filename": original_names[idx] if idx < len(original_names) else info.filename,
+                    "width": round(info.original_width, 1),
+                    "height": round(info.original_height, 1),
+                    "page_count": info.page_count,
+                }
+                for idx, info in enumerate(infos)
+            ],
+            "total_count": len(infos),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"OFD invoice analyze task {task_id} failed: {e}")
+        raise HTTPException(status_code=500, detail="OFD 发票处理失败，请重试或更换文件")
 
 
 @router.post("/merge", response_model=TaskResponse, summary="合并 OFD 发票为 A4 PDF")
@@ -105,48 +107,47 @@ def merge_ofd_invoices(
         )
 
     # merge 收集 task 目录下的发票 PDF（审计 #16：只认 invoice_ 前缀，
-    # 排除上次 merge 的产物 merged_invoices.pdf，避免重复调用混入旧产物重拼错版）
+    # 排除上次 merge 的产物 merged_invoices.pdf；sorted 保证顺序确定性）
     pdf_paths = [
         safe_join(task_dir, f)
-        for f in os.listdir(task_dir)
+        for f in sorted(os.listdir(task_dir))
         if f.startswith("invoice_") and f.lower().endswith(".pdf")
     ]
     if not pdf_paths:
         raise HTTPException(status_code=404, detail="未找到发票文件，请重新上传")
 
-    with OFD_INVOICE_LOCK:
-        try:
-            merger = InvoiceMerger()
-            merger.analyze(pdf_paths)
+    try:
+        merger = InvoiceMerger()
+        merger.analyze(pdf_paths)
 
-            output_path = safe_join(task_dir, "merged_invoices.pdf")
-            info = merger.merge(
-                output_path=output_path,
-                per_page=per_page,
-                margin=margin if margin in ("narrow", "standard", "wide") else "standard",
-                crop_marks=crop_marks,
-                page_numbers=page_numbers,
-                layout=layout if layout in ("stacked", "paste_sheet") else "stacked",
-                binding_mm=max(0.0, min(binding_mm, 80.0)),
-            )
+        output_path = safe_join(task_dir, "merged_invoices.pdf")
+        info = merger.merge(
+            output_path=output_path,
+            per_page=per_page,
+            margin=margin if margin in ("narrow", "standard", "wide") else "standard",
+            crop_marks=crop_marks,
+            page_numbers=page_numbers,
+            layout=layout if layout in ("stacked", "paste_sheet") else "stacked",
+            binding_mm=max(0.0, min(binding_mm, 80.0)),
+        )
 
-            download_url = f"/api/v1/ofd-invoice/download/{task_id}"
+        download_url = f"/api/v1/ofd-invoice/download/{task_id}"
 
-            logger.info(
-                f"OFD invoice merge task {task_id} completed: {info['invoices_count']} -> {info['page_count']} page(s)"
-            )
-            return TaskResponse(
-                task_id=task_id,
-                status="completed",
-                message=f"已合并 {info['invoices_count']} 张 OFD 发票为 {info['page_count']} 页 A4 PDF",
-                download_url=download_url,
-                file_count=1,
-            )
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"OFD invoice merge task {task_id} failed: {e}")
-            raise HTTPException(status_code=500, detail="OFD 发票合并失败，请重试")
+        logger.info(
+            f"OFD invoice merge task {task_id} completed: {info['invoices_count']} -> {info['page_count']} page(s)"
+        )
+        return TaskResponse(
+            task_id=task_id,
+            status="completed",
+            message=f"已合并 {info['invoices_count']} 张 OFD 发票为 {info['page_count']} 页 A4 PDF",
+            download_url=download_url,
+            file_count=1,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"OFD invoice merge task {task_id} failed: {e}")
+        raise HTTPException(status_code=500, detail="OFD 发票合并失败，请重试")
 
 
 @router.get("/download/{task_id}", summary="下载合并后的 OFD 发票 A4 PDF")
