@@ -915,3 +915,109 @@ class TestRoutes:
         )
         assert resp.status_code == 200
         assert resp.json() == {"matches": [], "total": 0}
+
+    def test_redact_and_locate_leave_zero_temp_files(self, client):
+        """隐私红线：成功/422/413/415 与定位请求均不得向 temp 目录写入任何文件。"""
+        temp_dir = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+        before = set(os.listdir(temp_dir)) if os.path.isdir(temp_dir) else set()
+        data = _make_keywords_pdf()
+
+        # 成功涂黑
+        r_ok = client.post(
+            "/api/v1/redact",
+            files={"file": ("隐私合同.pdf", data, "application/pdf")},
+            data={"mode": "keywords", "keywords": json.dumps({"presets": [], "custom": ["张三丰"]})},
+        )
+        assert r_ok.status_code == 200
+
+        # 422 未命中
+        r_422 = client.post(
+            "/api/v1/redact",
+            files={"file": ("隐私合同.pdf", data, "application/pdf")},
+            data={"mode": "keywords", "keywords": json.dumps({"presets": [], "custom": ["不存在词"]})},
+        )
+        assert r_422.status_code == 422
+
+        # 415 伪造魔数
+        r_415 = client.post(
+            "/api/v1/redact",
+            files={"file": ("fake.pdf", b"not-a-pdf", "application/pdf")},
+            data={"mode": "rects", "rects": json.dumps([{"page": 1, "x": 1, "y": 1, "w": 5, "h": 5}])},
+        )
+        assert r_415.status_code == 415
+
+        # locate
+        r_loc = client.post(
+            "/api/v1/redact/locate",
+            files={"file": ("隐私合同.pdf", data, "application/pdf")},
+            data={"keywords": json.dumps({"presets": [], "custom": ["张三丰"]})},
+        )
+        assert r_loc.status_code == 200
+
+        after = set(os.listdir(temp_dir)) if os.path.isdir(temp_dir) else set()
+        assert after == before
+
+    def test_streaming_size_limit_when_upload_size_is_none(self, monkeypatch):
+        """即使 UploadFile.size 缺失（chunked 上传），流式读盘仍按字节上限拒绝。"""
+        from starlette.datastructures import UploadFile as StarletteUploadFile
+        from app.config import settings
+        from app.core.exceptions import FileTooLargeError
+        from app.routers.redact import _read_redact_upload
+
+        monkeypatch.setattr(settings, "REDACT_MAX_SIZE", 64)
+        upload = StarletteUploadFile(
+            io.BytesIO(b"%PDF-1.4\n" + b"A" * 120),
+            filename="chunked.pdf",
+        )
+        assert upload.size is None
+        with pytest.raises(FileTooLargeError):
+            _read_redact_upload(upload)
+
+    def test_redact_and_locate_run_in_worker_thread(self, client, monkeypatch):
+        """事件循环不阻塞：读取与涂黑/定位必须在线程池工作线程执行。"""
+        import threading
+        import app.routers.redact as redact_router
+
+        loop_threads = []
+        worker_threads = []
+        orig_parse = redact_router._parse_json_form
+        orig_redact = redactor.redact
+        orig_locate = redactor.locate
+
+        def tracked_parse(raw, field, default):
+            loop_threads.append(threading.get_ident())
+            return orig_parse(raw, field, default)
+
+        def tracked_redact(*args, **kwargs):
+            worker_threads.append(threading.get_ident())
+            return orig_redact(*args, **kwargs)
+
+        def tracked_locate(*args, **kwargs):
+            worker_threads.append(threading.get_ident())
+            return orig_locate(*args, **kwargs)
+
+        monkeypatch.setattr(redact_router, "_parse_json_form", tracked_parse)
+        monkeypatch.setattr(redactor, "redact", tracked_redact)
+        monkeypatch.setattr(redactor, "locate", tracked_locate)
+
+        data = _make_keywords_pdf()
+        r1 = client.post(
+            "/api/v1/redact",
+            files={"file": ("test\r\nname.pdf", data, "application/pdf")},
+            data={"mode": "keywords", "keywords": json.dumps({"presets": [], "custom": ["张三丰"]})},
+        )
+        assert r1.status_code == 200
+        assert "\r" not in r1.headers["content-disposition"]
+        assert "\n" not in r1.headers["content-disposition"]
+        assert "filename*" in r1.headers["content-disposition"]
+
+        r2 = client.post(
+            "/api/v1/redact/locate",
+            files={"file": ("test.pdf", data, "application/pdf")},
+            data={"keywords": json.dumps({"presets": [], "custom": ["张三丰"]})},
+        )
+        assert r2.status_code == 200
+
+        assert len(worker_threads) == 2
+        assert worker_threads[0] != loop_threads[0]
+        assert worker_threads[1] != loop_threads[-1]

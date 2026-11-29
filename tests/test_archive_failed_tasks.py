@@ -74,3 +74,46 @@ def test_dry_run_does_not_create_archive(tmp_path):
     assert summary["task_failure_count"] == 1
     assert summary["archived_bytes"] == 0
     assert not archive_root.exists()
+
+
+def test_excludes_redact_and_visa_originals_even_if_temp_exists(tmp_path):
+    redact_task = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    redact_only_log_task = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    merge_task = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+
+    log = tmp_path / "api.log"
+    log.write_text(
+        "\n".join(
+            [
+                f"2026-11-16 10:00:00,000 - app.routers.redact - ERROR - redact task {redact_task} failed: err",
+                "2026-11-16 10:00:00,100 - app.main - WARNING - Request failed request_id=req1111111111111 method=POST path=/api/v1/redact status=422",
+                f"2026-11-16 10:05:00,000 - app.routers.redact - ERROR - redact task {redact_only_log_task} failed: unlinked",
+                f"2026-11-16 10:10:00,000 - app.routers.pdf - ERROR - Merge task {merge_task} failed: err",
+                "2026-11-16 10:10:00,100 - app.main - WARNING - Request failed request_id=req2222222222222 method=POST path=/api/v1/pdf/merge status=500",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    temp_root = tmp_path / "temp"
+    for tid in (redact_task, redact_only_log_task, merge_task):
+        tdir = temp_root / tid
+        tdir.mkdir(parents=True)
+        (tdir / "input.pdf").write_bytes(b"sensitive-or-normal")
+
+    archive_root = tmp_path / "archive"
+    summary = archive_failures(date(2026, 11, 16), archive_root, temp_root, [log])
+
+    assert summary["task_failure_count"] == 3
+    assert summary["archived_task_count"] == 1
+    assert not (archive_root / "2026-11-16" / redact_task).exists()
+    assert not (archive_root / "2026-11-16" / redact_only_log_task).exists()
+    assert (archive_root / "2026-11-16" / merge_task / "input.pdf").read_bytes() == b"sensitive-or-normal"
+
+    by_id = {t["task_id"]: t for t in summary["tasks"]}
+    assert by_id[redact_task]["archived_files"] == []
+    assert by_id[redact_task]["skipped_files"] == [{"reason": "敏感路由已排除原始文件归档"}]
+    assert "_sensitive_log" not in by_id[redact_task]
+    assert by_id[redact_only_log_task]["archived_files"] == []
+    assert by_id[redact_only_log_task]["skipped_files"] == [{"reason": "敏感路由已排除原始文件归档"}]
+

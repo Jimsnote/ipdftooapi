@@ -415,6 +415,92 @@ def _patch_easyofd_parser_robustness() -> None:
         logger.info("已应用 easyofd 空公共资源兼容补丁")
 
 
+def _patch_easyofd_file_read() -> None:
+    """将 easyofd FileRead 改为纯内存 ZIP 解析，杜绝 cwd 残留 {pid}_{uuid}.ofd 与解压目录。"""
+    try:
+        import xmltodict
+        from easyofd.parser_ofd.file_deal import FileRead
+    except Exception as e:  # pragma: no cover
+        logger.warning(f"easyofd FileRead 导入失败，跳过纯内存补丁: {e}")
+        return
+
+    if getattr(FileRead.__call__, "_ipdftoo_patched", False):
+        return
+
+    def file_read_in_memory(self, *args, **kwds):
+        save_xml = kwds.get("save_xml", False)
+        xml_name = kwds.get("xml_name")
+        virtual_root = os.path.splitext(self.name)[0]
+        self.unzip_path = virtual_root
+        # 严格保持键插入顺序：OFDParser.get_xml_obj 会遍历 file_tree 键做子串匹配，
+        # "root_doc" 必须在所有成员路径之后写入，否则会自匹配到 "root_doc" 键本身。
+        self.file_tree = {
+            "root": virtual_root,
+            "pdf_name": self.pdf_name,
+        }
+        with zipfile.ZipFile(io.BytesIO(self.ofdbyte), "r") as zf:
+            if save_xml and xml_name:
+                zf.extractall(path=xml_name)
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                raw_name = info.filename.replace("\\", "/").lstrip("/")
+                parts = [p for p in raw_name.split("/") if p not in ("", ".", "..")]
+                if not parts:
+                    continue
+                abs_path = os.path.join(virtual_root, *parts)
+                basename = parts[-1]
+                raw = zf.read(info)
+                if "xml" not in basename:
+                    self.file_tree[abs_path] = str(base64.b64encode(raw), "utf-8")
+                else:
+                    self.file_tree[abs_path] = xmltodict.parse(raw.decode("utf-8"))
+        root_doc_key = os.path.join(virtual_root, "OFD.xml")
+        self.file_tree["root_doc"] = root_doc_key if root_doc_key in self.file_tree else ""
+        return self.file_tree
+
+    file_read_in_memory._ipdftoo_patched = True
+    FileRead.__call__ = file_read_in_memory
+    logger.info("已应用 easyofd FileRead 纯内存补丁（禁止 cwd 落盘残留）")
+
+
+def _patch_easyofd_font_tool_tmp() -> None:
+    """将 easyofd FontTool.register_font 的临时字体文件写入独立临时目录，避免污染 cwd。"""
+    try:
+        import tempfile
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from easyofd.draw.font_tools import FontTool
+    except Exception as e:  # pragma: no cover
+        logger.warning(f"easyofd FontTool 导入失败，跳过临时目录补丁: {e}")
+        return
+
+    if getattr(FontTool.register_font, "_ipdftoo_patched", False):
+        return
+
+    def register_font_safe(self, file_name, FontName, font_b64):
+        if not font_b64:
+            return
+        base = os.path.basename(str(file_name or "")).strip()
+        if not base or base in (".", ".."):
+            base = "embedded_font.ttf"
+        if not FontName:
+            FontName = os.path.splitext(base)[0]
+        try:
+            with tempfile.TemporaryDirectory(prefix="easyofd_font_") as tmp_dir:
+                tmp_path = os.path.join(tmp_dir, base)
+                with open(tmp_path, "wb") as f:
+                    f.write(base64.b64decode(font_b64))
+                pdfmetrics.registerFont(TTFont(FontName, tmp_path))
+                self.FONTS.append(FontName)
+        except Exception as e:
+            logger.error(f"register_font_error:\n{e} \n 包含不支持解析字体格式")
+
+    register_font_safe._ipdftoo_patched = True
+    FontTool.register_font = register_font_safe
+    logger.info("已应用 easyofd FontTool 临时目录隔离补丁")
+
+
 _NON_RENDER_METADATA_XML = (
     re.compile(r"^Doc_\d+/Tags/CustomTag\.xml$", re.I),
     re.compile(r"^Doc_\d+/Tags/Tag_Certificate\.xml$", re.I),
@@ -446,6 +532,8 @@ _patch_easyofd_font()
 _patch_easyofd_fetch_cell_info()
 _patch_easyofd_ctm_font_size()
 _patch_easyofd_parser_robustness()
+_patch_easyofd_file_read()
+_patch_easyofd_font_tool_tmp()
 
 
 def _is_plain_rect(abbr: str) -> bool:

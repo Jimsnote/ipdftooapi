@@ -20,6 +20,24 @@ DEFAULT_LOGS = [
 ]
 MAX_TASK_BYTES = 64 * 1024 * 1024
 MAX_DAILY_BYTES = 512 * 1024 * 1024
+SENSITIVE_ENDPOINT_PREFIXES = ("/api/v1/redact", "/api/v1/visa")
+SENSITIVE_LOG_MARKERS = (
+    "app.routers.redact",
+    "redact task ",
+    "app.routers.visa",
+    "visa fill ",
+)
+
+
+def is_sensitive_task(task: dict) -> bool:
+    """判定失败任务是否属于禁止归档原始文件的敏感路由。"""
+    endpoint = (task.get("endpoint") or "").strip().lower()
+    if any(
+        endpoint == prefix or endpoint.startswith(prefix + "/")
+        for prefix in SENSITIVE_ENDPOINT_PREFIXES
+    ):
+        return True
+    return bool(task.get("_sensitive_log"))
 
 
 def parse_timestamp(line: str) -> datetime | None:
@@ -51,9 +69,13 @@ def parse_logs(log_paths: list[Path], target_date: date) -> tuple[dict, list]:
                             "task_id": task_id,
                             "first_seen": line[:23],
                             "messages": [],
+                            "_sensitive_log": False,
                         },
                     )
                     task["last_seen"] = line[:23]
+                    lowered_line = line.lower()
+                    if any(marker in lowered_line for marker in SENSITIVE_LOG_MARKERS):
+                        task["_sensitive_log"] = True
                     if len(task["messages"]) < 10:
                         task["messages"].append(task_match.group("message")[:2000])
                 request_match = REQUEST_PATTERN.search(line)
@@ -153,8 +175,12 @@ def archive_failures(
     total_bytes = 0
 
     for task_id, task in sorted(tasks.items()):
+        sensitive = is_sensitive_task(task)
+        public_task = {k: v for k, v in task.items() if not k.startswith("_")}
         archived, skipped, used_bytes = [], [], 0
-        if not dry_run:
+        if sensitive:
+            skipped = [{"reason": "敏感路由已排除原始文件归档"}]
+        elif not dry_run:
             archived, skipped, used_bytes = copy_originals(
                 temp_root / task_id,
                 daily_root / task_id,
@@ -163,7 +189,7 @@ def archive_failures(
         total_bytes += used_bytes
         task_results.append(
             {
-                **task,
+                **public_task,
                 "archived_files": archived,
                 "skipped_files": skipped,
                 "archived_bytes": used_bytes,
