@@ -1,0 +1,103 @@
+{
+  "normalize_text": [
+    { "input": "２４３１２０００００ ００１２３４５６７８", "expected": "24312000000012345678" },
+    { "input": "１２３　４５６", "expected": "123456" }
+  ],
+  "clean_amount": [
+    { "input": "¥736,792.00", "expected": "736792.00" },
+    { "input": "￥270", "expected": "270.00" },
+    { "input": "1,234.5", "expected": "1234.50" },
+    { "input": "-1,234.5", "expected": "-1234.50" },
+    { "input": "¥-270", "expected": "-270.00" },
+    { "input": "abc", "expected": null },
+    { "input": "", "expected": null },
+    { "input": null, "expected": null }
+  ],
+  "add_amounts": [
+    { "a": "254.72", "b": "15.28", "expected": "270.00" },
+    { "a": "-100.50", "b": "-0.25", "expected": "-100.75" },
+    { "a": "-10.00", "b": "2.50", "expected": "-7.50" },
+    { "a": "270.00", "b": null, "expected": "270.00" },
+    { "a": null, "b": null, "expected": null }
+  ],
+  "is_valid_e_invoice_no": [
+    { "input": "24312000000012345678", "expected": true },
+    { "input": "26112000001182262471", "expected": true },
+    { "input": "2431200000001234567", "expected": false },
+    { "input": "20312000000012345678", "expected": false },
+    { "input": "24662000000012345678", "expected": false }
+  ],
+  "is_classic_code": [
+    { "input": "011001900111", "expected": true },
+    { "input": "1234567890", "expected": true },
+    { "input": "123456789", "expected": false }
+  ],
+  "make_key": [
+    { "number": "24312000000012345678", "code": null, "expected": "24312000000012345678" },
+    { "number": "１２３４５６７８", "code": "011001900111", "expected": "011001900111-12345678" },
+    { "number": "24312000000012345678", "code": "12345", "expected": "24312000000012345678" },
+    { "number": "", "code": null, "expected": "" }
+  ],
+  "date_from_file_name": [
+    { "input": "dzfp_26112000003693537661_永诚财产保险股份有限公司_20260902095513.ofd", "expected": "2026-09-02" },
+    { "input": "dzfp_24112000000023929729_凯本_20240416161647.pdf", "expected": "2024-04-16" },
+    { "input": "dzfp_202613401234_x.pdf", "expected": null },
+    { "input": "发票.pdf", "expected": null }
+  ],
+  "cn_date_from_text": [
+    { "input": "开票日期：2026年08月25日 价税合计", "expected": "2026-08-25" },
+    { "input": "无效日期 2026年02月30日；有效日期 2026年3月5日", "expected": "2026-03-05" }
+  ],
+  "excel_text": [
+    { "input": "24312000000012345678", "expected": "=\"24312000000012345678\"" },
+    { "input": "12\"3", "expected": "=\"12\"\"3\"" },
+    { "input": null, "expected": "" }
+  ],
+  "extract_xml": [
+    {
+      "name": "standard_e_invoice.xml",
+      "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><EInvoice><Header><EIid>25112000000012345678</EIid></Header><EInvoiceData><BasicInformation><TotalAmWithoutTax>1000.00</TotalAmWithoutTax><TotalTaxAm>60.00</TotalTaxAm><TotalTax-includedAmount>1060.00</TotalTax-includedAmount></BasicInformation><SellerInformation><SellerName>测试销售有限公司</SellerName><SellerIdNum>91110000100000000X</SellerIdNum></SellerInformation><BuyerInformation><BuyerName>测试购买有限公司</BuyerName><BuyerIdNum>91310000200000000Y</BuyerIdNum></BuyerInformation><TaxSupervisionInfo><InvoiceNumber>25112000000012345678</InvoiceNumber><IssueTime>2026-10-15 11:22:33</IssueTime></TaxSupervisionInfo><GeneralOrSpecialVAT><LabelName>电子发票（普通发票）</LabelName></GeneralOrSpecialVAT><IssuItemInformation><ItemName>*信息技术服务*技术服务</ItemName></IssuItemInformation></EInvoiceData></EInvoice>",
+      "expected": {
+        "invoice_number": "25112000000012345678",
+        "issue_date": "2026-10-15",
+        "buyer_name": "测试购买有限公司",
+        "seller_name": "测试销售有限公司",
+        "amount_without_tax": "1000.00",
+        "tax_amount": "60.00",
+        "total_with_tax": "1060.00",
+        "item_count": 1,
+        "warnings": []
+      }
+    },
+    {
+      "name": "red_invoice_negative.xml",
+      "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><EInvoice><EInvoiceData><BasicInformation><TotalAmWithoutTax>-100.00</TotalAmWithoutTax><TotalTaxAm>-6.00</TotalTaxAm><TotalTax-includedAmount>-106.00</TotalTax-includedAmount></BasicInformation><SellerInformation><SellerName>红冲销方</SellerName><SellerIdNum>91110000100000000X</SellerIdNum></SellerInformation><BuyerInformation><BuyerName>红冲购方</BuyerName><BuyerIdNum>91310000200000000Y</BuyerIdNum></BuyerInformation><TaxSupervisionInfo><InvoiceNumber>25112000000099998888</InvoiceNumber><IssueTime>2026年10月20日</IssueTime></TaxSupervisionInfo><GeneralOrSpecialVAT><LabelName>电子发票（增值税专用发票）</LabelName></GeneralOrSpecialVAT><IssuItemInformation><ItemName>*办公用品*</ItemName></IssuItemInformation></EInvoiceData></EInvoice>",
+      "expected": {
+        "invoice_number": "25112000000099998888",
+        "issue_date": "2026-10-20",
+        "buyer_name": "红冲购方",
+        "seller_name": "红冲销方",
+        "amount_without_tax": "-100.00",
+        "tax_amount": "-6.00",
+        "total_with_tax": "-106.00",
+        "item_count": 1,
+        "warnings": []
+      }
+    },
+    {
+      "name": "invalid_date_warning.xml",
+      "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><EInvoice><EInvoiceData><BasicInformation><TotalAmWithoutTax>100.00</TotalAmWithoutTax><TotalTaxAm>6.00</TotalTaxAm><TotalTax-includedAmount>106.00</TotalTax-includedAmount></BasicInformation><SellerInformation><SellerName>校验销方</SellerName><SellerIdNum>91110000100000000X</SellerIdNum></SellerInformation><BuyerInformation><BuyerName>校验购方</BuyerName><BuyerIdNum>91310000200000000Y</BuyerIdNum></BuyerInformation><TaxSupervisionInfo><InvoiceNumber>25112000000077776666</InvoiceNumber><IssueTime>2026-13-40</IssueTime></TaxSupervisionInfo><IssuItemInformation><ItemName>*服务*</ItemName></IssuItemInformation></EInvoiceData></EInvoice>",
+      "expected": {
+        "invoice_number": "25112000000077776666",
+        "issue_date": null,
+        "buyer_name": "校验购方",
+        "seller_name": "校验销方",
+        "amount_without_tax": "100.00",
+        "tax_amount": "6.00",
+        "total_with_tax": "106.00",
+        "item_count": 1,
+        "warnings": ["未能识别开票日期"]
+      }
+    }
+  ]
+}

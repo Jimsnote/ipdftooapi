@@ -15,6 +15,7 @@ from typing import List
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from app.config import settings
 from app.core.logger import get_logger
 from app.core.file_security import get_task_dir, make_task_dir, safe_join
 from app.models.invoice_extract import (
@@ -36,7 +37,7 @@ from app.services.invoice_extract.extractor import SUPPORTED_EXTENSIONS
 router = APIRouter()
 logger = get_logger(__name__)
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 MAX_FILES = 50

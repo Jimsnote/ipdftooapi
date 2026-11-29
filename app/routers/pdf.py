@@ -51,7 +51,7 @@ from app.core.file_security import (
 router = APIRouter()
 logger = get_logger(__name__)
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 storage = StorageService()
@@ -1340,6 +1340,9 @@ async def download_file(task_id: str):
         # 否则 fallback「取目录第一个 pdf」在 Linux（ext4 哈希序）下可能
         # 返回未处理的原始 input.pdf（对抗审查 2026-09-17 修复）
         ("header-footer.pdf", "header-footer.pdf"),
+        ("organized.pdf", "organized.pdf"),
+        ("rotated.pdf", "rotated.pdf"),
+        ("watermarked.pdf", "watermarked.pdf"),
         ("part_1.pdf", "part_1.pdf"),
     ]
     for c, download_name in candidates:
@@ -1351,9 +1354,9 @@ async def download_file(task_id: str):
                 filename=_derive_download_name(download_name, original_stem),
             )
 
-    # Fallback: first pdf/zip in dir（跳过 input.pdf——它是用户上传的原始
-    # 文件，绝不能作为处理结果返回）
-    for f in os.listdir(task_dir):
+    # Fallback: sorted first pdf/zip in dir（跳过 input.pdf——它是用户上传的原始
+    # 文件，绝不能作为处理结果返回；sorted 消除 ext4 目录顺序不确定性）
+    for f in sorted(os.listdir(task_dir)):
         if f == "input.pdf":
             continue
         if f.endswith((".pdf", ".zip")):

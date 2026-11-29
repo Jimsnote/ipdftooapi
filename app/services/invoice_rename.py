@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, UploadFile
 
+from app.config import settings
 from app.core.file_security import make_task_dir, safe_join
 from app.core.logger import get_logger
 from app.models.invoice_extract import (
@@ -277,7 +278,7 @@ def build_rename_zip(
 # 网站路由与 skill 付费网关（skill_gateway）共用本入口——同源纪律）
 # ---------------------------------------------------------------------------
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 MAX_FILES = 50

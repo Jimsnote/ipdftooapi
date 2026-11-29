@@ -10,10 +10,11 @@
 import os
 from typing import List
 
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
+from app.config import settings
 from app.models.schemas import TaskResponse
 from app.services.invoice_merger import InvoiceMerger
 from app.services.invoice_merge_shared import convert_ofd_batch_async
@@ -23,8 +24,24 @@ from app.core.file_security import get_task_dir, make_task_dir, safe_join, save_
 router = APIRouter()
 logger = get_logger(__name__)
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
+
+_SUNSET_HTTP_DATE = "Thu, 31 Dec 2026 23:59:59 GMT"
+
+
+def _deprecation_headers(successor: str) -> dict[str, str]:
+    return {
+        "Deprecation": "true",
+        "Sunset": _SUNSET_HTTP_DATE,
+        "Link": f'<{successor}>; rel="successor-version"',
+    }
+
+
+def _apply_deprecation(response: Response | None, route_path: str, successor: str) -> None:
+    logger.warning("deprecated_route=%s successor=%s", route_path, successor)
+    if response is not None:
+        response.headers.update(_deprecation_headers(successor))
 
 MAX_OFD_FILES = 50
 MAX_OFD_SIZE = 10 * 1024 * 1024  # 10MB / 单张，与 invoice-merge 对齐（评审 P2/P5）
@@ -35,7 +52,11 @@ VALID_PER_PAGE = {1, 2, 4, 6, 9}
 
 
 @router.post("/analyze", summary="上传 OFD 发票并转换为 PDF，返回尺寸信息")
-async def analyze_ofd_invoices(files: List[UploadFile] = File(...)):
+async def analyze_ofd_invoices(
+    files: List[UploadFile] = File(...),
+    response: Response = None,
+):
+    _apply_deprecation(response, "/api/v1/ofd-invoice/analyze", "/api/v1/invoice/analyze")
     if len(files) > MAX_OFD_FILES:
         raise HTTPException(status_code=400, detail=f"最多上传 {MAX_OFD_FILES} 张 OFD 发票")
     # 审计 L4：空文件列表此前返回 200 空结果，对齐为 400
@@ -95,7 +116,9 @@ def merge_ofd_invoices(
     page_numbers: bool = Form(True),
     layout: str = Form("stacked"),
     binding_mm: float = Form(0),
+    response: Response = None,
 ):
+    _apply_deprecation(response, "/api/v1/ofd-invoice/merge", "/api/v1/invoice/merge")
     task_dir = get_task_dir(TEMP_DIR, task_id)
     if not os.path.exists(task_dir):
         raise HTTPException(status_code=404, detail="任务不存在或已过期，请重新上传")
@@ -152,6 +175,9 @@ def merge_ofd_invoices(
 
 @router.get("/download/{task_id}", summary="下载合并后的 OFD 发票 A4 PDF")
 def download_merged(task_id: str, preview: bool = False):
+    successor = f"/api/v1/invoice/download/{task_id}"
+    logger.warning("deprecated_route=/api/v1/ofd-invoice/download successor=%s", successor)
+    headers = _deprecation_headers(successor)
     task_dir = get_task_dir(TEMP_DIR, task_id)
     if not os.path.exists(task_dir):
         raise HTTPException(status_code=404, detail="任务不存在或已过期")
@@ -165,10 +191,12 @@ def download_merged(task_id: str, preview: bool = False):
         return FileResponse(
             output_path,
             media_type="application/pdf",
+            headers=headers,
         )
 
     return FileResponse(
         output_path,
         media_type="application/pdf",
         filename="OFD发票合并打印.pdf",
+        headers=headers,
     )

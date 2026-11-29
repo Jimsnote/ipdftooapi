@@ -36,7 +36,7 @@ from app.services.pdf_to_image import PDFToImageConverter
 router = APIRouter()
 logger = get_logger(__name__)
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 OFD_EXTENSIONS = (".ofd",)

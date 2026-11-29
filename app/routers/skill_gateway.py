@@ -70,10 +70,10 @@ from app.services.skillpay import (
 router = APIRouter()
 logger = get_logger(__name__)
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
-DATA_DIR = os.path.abspath("/app/data" if os.path.exists("/app/data") else "./data")
+DATA_DIR = settings.DATA_DIR
 ORDER_DB_PATH = os.path.join(DATA_DIR, "skillpay_orders.db")
 
 # ---------------------------------------------------------------------------

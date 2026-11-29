@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
+from app.config import settings
 from app.core.errors import friendly_detail
 from app.core.logger import get_logger
 from app.schemas.id_photo import IDPhotoRenderRequest
@@ -13,7 +14,7 @@ from app.core.file_security import get_task_dir, make_task_dir, safe_join
 logger = get_logger(__name__)
 router = APIRouter()
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 

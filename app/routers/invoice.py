@@ -5,6 +5,7 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
+from app.config import settings
 from app.models.schemas import TaskResponse
 from app.services.invoice_merger import InvoiceMerger
 from app.services.invoice_merge_shared import convert_ofd_batch_async
@@ -15,7 +16,7 @@ from app.core.file_security import get_task_dir, make_task_dir, safe_join, save_
 router = APIRouter()
 logger = get_logger(__name__)
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 MAX_INVOICE_FILES = 50

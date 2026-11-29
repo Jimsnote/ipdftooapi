@@ -77,6 +77,10 @@ class Settings(BaseSettings):
         "/app/temp/.locks" if os.path.exists("/app/temp") else "./temp/.locks"
     )
 
+    # 临时任务与持久化数据目录（统一由 Settings 收口，避免多模块重复硬编码）
+    TEMP_DIR: str = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+    DATA_DIR: str = os.path.abspath("/app/data" if os.path.exists("/app/data") else "./data")
+
     # 匿名用户调研（独立 SQLite，部署 archive 不覆盖 data/）
     SURVEY_DB_PATH: str = os.path.abspath(
         "/app/data/survey.db" if os.path.exists("/app/data") else "./data/survey.db"

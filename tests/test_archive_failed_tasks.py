@@ -117,3 +117,29 @@ def test_excludes_redact_and_visa_originals_even_if_temp_exists(tmp_path):
     assert by_id[redact_only_log_task]["archived_files"] == []
     assert by_id[redact_only_log_task]["skipped_files"] == [{"reason": "敏感路由已排除原始文件归档"}]
 
+
+def test_interleaved_concurrent_failures_match_exact_request_id(tmp_path):
+    """并发交错日志：优先按 [request_id=...] 精确关联，不再被 10s 时间窗错配。"""
+    t1 = "11111111-1111-1111-1111-111111111111"
+    t2 = "22222222-2222-2222-2222-222222222222"
+    log = tmp_path / "api.log"
+    log.write_text(
+        "\n".join(
+            [
+                f"2026-11-29 10:00:00,100 - app.routers.pdf - ERROR - [request_id=aaaa1111aaaa1111] Merge task {t1} failed: err1",
+                f"2026-11-29 10:00:00,200 - app.routers.ocr - ERROR - [request_id=bbbb2222bbbb2222] scan-to-pdf task {t2} failed: err2",
+                "2026-11-29 10:00:00,300 - app.main - WARNING - [request_id=aaaa1111aaaa1111] Request failed request_id=aaaa1111aaaa1111 method=POST path=/api/v1/pdf/merge status=500",
+                "2026-11-29 10:00:00,400 - app.main - WARNING - [request_id=bbbb2222bbbb2222] Request failed request_id=bbbb2222bbbb2222 method=POST path=/api/v1/ocr/scan-to-pdf status=422",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    summary = archive_failures(date(2026, 11, 29), tmp_path / "archive", tmp_path / "temp", [log], dry_run=True)
+    by_id = {t["task_id"]: t for t in summary["tasks"]}
+    assert by_id[t1]["request_id"] == "aaaa1111aaaa1111"
+    assert by_id[t1]["endpoint"] == "/api/v1/pdf/merge"
+    assert by_id[t2]["request_id"] == "bbbb2222bbbb2222"
+    assert by_id[t2]["endpoint"] == "/api/v1/ocr/scan-to-pdf"
+    assert "_embedded_request_id" not in by_id[t1]
+

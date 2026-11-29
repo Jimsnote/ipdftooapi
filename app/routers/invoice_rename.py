@@ -14,13 +14,14 @@ import os
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from app.config import settings
 from app.core.file_security import get_task_dir, safe_join
 from app.models.invoice_extract import RenameBatchResponse
 from app.services.invoice_rename import run_batch
 
 router = APIRouter()
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 
 
 @router.post("/rename-batch", response_model=RenameBatchResponse, summary="按票面信息批量重命名发票文件")

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from app.config import settings
 from app.routers import pdf, health, id_photo, invoice, invoice_extract, invoice_rename, ocr, ofd, ofd_invoice, redact, skill_gateway, survey, visa
-from app.core.logger import get_logger
+from app.core.logger import get_logger, reset_request_id, set_request_id
 
 logger = get_logger(__name__)
 
@@ -36,7 +36,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
+    expose_headers=["X-Request-ID", "X-Redact-Report", "Payment-Needed"],
 )
 
 
@@ -126,30 +126,34 @@ async def survey_body_limit(request: Request, call_next):
 async def request_id_middleware(request: Request, call_next):
     request_id = uuid.uuid4().hex[:16]
     request.state.request_id = request_id
+    token = set_request_id(request_id)
     try:
-        response = await call_next(request)
-    except Exception:
-        logger.exception(
-            "Unhandled error request_id=%s method=%s path=%s",
-            request_id,
-            request.method,
-            request.url.path,
-        )
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "服务器处理失败，请稍后重试"},
-            headers={"X-Request-ID": request_id},
-        )
-    response.headers["X-Request-ID"] = request_id
-    if response.status_code >= 400:
-        logger.warning(
-            "Request failed request_id=%s method=%s path=%s status=%s",
-            request_id,
-            request.method,
-            request.url.path,
-            response.status_code,
-        )
-    return response
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception(
+                "Unhandled error request_id=%s method=%s path=%s",
+                request_id,
+                request.method,
+                request.url.path,
+            )
+            return JSONResponse(
+                status_code=500,
+                content={"detail": "服务器处理失败，请稍后重试"},
+                headers={"X-Request-ID": request_id},
+            )
+        response.headers["X-Request-ID"] = request_id
+        if response.status_code >= 400:
+            logger.warning(
+                "Request failed request_id=%s method=%s path=%s status=%s",
+                request_id,
+                request.method,
+                request.url.path,
+                response.status_code,
+            )
+        return response
+    finally:
+        reset_request_id(token)
 
 
 # Routers

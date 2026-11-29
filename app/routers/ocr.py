@@ -22,7 +22,7 @@ from app.services.render_budget import ensure_page_pixel_budget
 router = APIRouter()
 logger = get_logger(__name__)
 
-TEMP_DIR = os.path.abspath("/app/temp" if os.path.exists("/app/temp") else "./temp")
+TEMP_DIR = settings.TEMP_DIR
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 OCR_EXTS = (".pdf", ".png", ".jpg", ".jpeg", ".webp")

@@ -57,7 +57,7 @@ def clean_amount(raw: Optional[str]) -> Optional[str]:
 
 
 def add_amounts(a: Optional[str], b: Optional[str]) -> Optional[str]:
-    """分单位金额加法（避免浮点误差），任一为空返回另一个。"""
+    """分单位金额加法（避免浮点误差，支持正负红字），任一为空返回另一个。"""
     if not a and not b:
         return None
 
@@ -65,7 +65,9 @@ def add_amounts(a: Optional[str], b: Optional[str]) -> Optional[str]:
         return round(float(v) * 100)
 
     cents = (to_cents(a) if a else 0) + (to_cents(b) if b else 0)
-    return f"{cents // 100}.{cents % 100:02d}"
+    sign = "-" if cents < 0 else ""
+    abs_cents = abs(cents)
+    return f"{sign}{abs_cents // 100}.{abs_cents % 100:02d}"
 
 
 # ---------------------------------------------------------------------------

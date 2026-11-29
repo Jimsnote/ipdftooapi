@@ -22,10 +22,10 @@ class CrossProcessLock:
     """线程 + 跨进程文件互斥锁，支持同步 with 与异步 async with。"""
 
     def __init__(self, name: str, lock_dir: Optional[str] = None):
+        from app.config import settings
+
         safe_name = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in name)
-        base_dir = lock_dir or os.path.abspath(
-            "/app/temp/.locks" if os.path.exists("/app/temp") else "./temp/.locks"
-        )
+        base_dir = lock_dir or settings.CONCURRENCY_LOCK_DIR
         self.lock_path = os.path.join(base_dir, f"{safe_name}.lock")
         self._thread_lock = threading.Lock()
 

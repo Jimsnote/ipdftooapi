@@ -13,6 +13,9 @@ REQUEST_PATTERN = re.compile(
     r"Request failed request_id=(?P<request_id>[0-9a-f]+) method=(?P<method>\S+) "
     r"path=(?P<path>\S+) status=(?P<status>\d+)"
 )
+EMBEDDED_REQUEST_ID_PATTERN = re.compile(
+    r"\[request_id=(?P<request_id>[0-9a-f]{8,32})\]"
+)
 CST = timezone(timedelta(hours=8))
 DEFAULT_LOGS = [
     Path("/home/ubuntu/.pm2/logs/ipdftoo-api-out.log"),
@@ -76,6 +79,9 @@ def parse_logs(log_paths: list[Path], target_date: date) -> tuple[dict, list]:
                     lowered_line = line.lower()
                     if any(marker in lowered_line for marker in SENSITIVE_LOG_MARKERS):
                         task["_sensitive_log"] = True
+                    emb_match = EMBEDDED_REQUEST_ID_PATTERN.search(line)
+                    if emb_match:
+                        task["_embedded_request_id"] = emb_match.group("request_id")
                     if len(task["messages"]) < 10:
                         task["messages"].append(task_match.group("message")[:2000])
                 request_match = REQUEST_PATTERN.search(line)
@@ -86,10 +92,28 @@ def parse_logs(log_paths: list[Path], target_date: date) -> tuple[dict, list]:
                     item["_timestamp"] = timestamp
                     requests[item["request_id"]] = item
 
-    for request in requests.values():
+    # 1) 优先用任务日志内嵌的 [request_id=...] 精确关联
+    matched_requests = set()
+    for task in tasks.values():
+        emb_rid = task.get("_embedded_request_id")
+        if emb_rid and emb_rid in requests:
+            req = requests[emb_rid]
+            task.update(
+                request_id=req["request_id"],
+                endpoint=req["path"],
+                status=req["status"],
+            )
+            matched_requests.add(emb_rid)
+
+    # 2) 旧格式日志兼容回退：对尚未通过 request_id 匹配的记录走 <=10s 时间窗启发式关联
+    for req_id, request in requests.items():
         request_time = request.pop("_timestamp")
+        if req_id in matched_requests:
+            continue
         candidates = []
         for task in tasks.values():
+            if task.get("request_id"):
+                continue
             task_time = parse_timestamp(task["last_seen"])
             if task_time and timedelta(0) <= request_time - task_time <= timedelta(seconds=10):
                 candidates.append((task_time, task))
