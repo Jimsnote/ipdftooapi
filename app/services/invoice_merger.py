@@ -18,10 +18,10 @@ A4_PX_300 = (2480, 3508)          # 竖版 A4 @ 300 DPI
 A4_LANDSCAPE_PX_300 = (3508, 2480)  # 横版 A4 @ 300 DPI（paste_sheet 用）
 
 # 凭证粘贴模式（paste_sheet）：右侧网格 = {per_page: (cols, rows, rotate_deg)}
-# - 2 张：1 列 2 行 portrait 槽，发票旋转 90° 竖贴（约 80% 原大）
+# - 2 张：2 列 1 行（1 行 2 列）portrait 槽，发票旋转 90° 竖贴（约 85% 原大）
 # - 4 张：2 列 2 行 landscape 槽，发票正放（约 52% 原大）
 PASTE_GRID = {
-    2: (1, 2, 90),
+    2: (2, 1, 90),
     4: (2, 2, 0),
 }
 PASTE_DEFAULT_BINDING_MM = 30.0  # 左侧装订线默认宽度（财务凭证惯例）
@@ -83,7 +83,7 @@ class InvoiceMerger:
         layout:
         - "stacked"（默认）：竖版 A4，per_page 任意档，行为与历史版本完全一致；
         - "paste_sheet"：横版 A4 + 左侧装订线 gutter（binding_mm，默认 30mm），
-          per_page 仅支持 2（1×2 portrait 槽，发票旋转 90°）或 4（2×2 槽，正放）。
+          per_page 仅支持 2（1 行 2 列 portrait 槽，发票旋转 90°）或 4（2×2 槽，正放）。
           统一化方案 §11 / 用户确认的凭证粘贴样式。
         """
         if not self._infos:

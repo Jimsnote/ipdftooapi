@@ -266,7 +266,7 @@ def test_paste_sheet_4up_landscape_with_left_gutter(client):
 
 
 def test_paste_sheet_2up_two_pages(client):
-    """2 张档（1×2 portrait 槽 + 发票旋转90°）：3 张发票 → 2 页。"""
+    """2 张档（2 列 1 行 portrait 槽 + 发票旋转90°）：3 张发票 → 2 页。"""
     task_id, r2 = _merge_paste(client, 3, per_page=2)
     assert r2.status_code == 200, r2.text
     assert r2.json()["file_count"] == 1
@@ -294,6 +294,85 @@ def test_paste_sheet_invalid_per_page_rejected(client):
     )
     assert r2.status_code == 400
     assert "2 张或 4 张" in r2.json()["detail"]
+
+
+def test_paste_sheet_2up_side_by_side_geometry(client):
+    """回归：2 张 200×150mm 横版发票在 paste_sheet 2 张档下应左右并排且放大贴合竖槽。"""
+    import numpy as np
+
+    def _landscape_invoice_bytes() -> bytes:
+        doc = fitz.open()
+        # 200×150mm ≈ 567×425pt（中国典型普票/专票横版比例 4:3）
+        page = doc.new_page(width=567.0, height=425.0)
+        page.draw_rect(
+            fitz.Rect(4, 4, 563, 421),
+            color=(0.75, 0.1, 0.1),
+            fill=(0.96, 0.88, 0.88),
+            width=2,
+        )
+        buf = io.BytesIO()
+        doc.save(buf)
+        doc.close()
+        return buf.getvalue()
+
+    files = [("files", (f"inv{i}.pdf", _landscape_invoice_bytes(), "application/pdf")) for i in range(2)]
+    r = client.post("/api/v1/invoice/analyze", files=files)
+    assert r.status_code == 200, r.text
+    task_id = r.json()["task_id"]
+
+    r2 = client.post(
+        "/api/v1/invoice/merge",
+        data={
+            "task_id": task_id,
+            "per_page": 2,
+            "margin": "standard",
+            "crop_marks": "false",
+            "page_numbers": "false",
+            "layout": "paste_sheet",
+            "binding_mm": 30,
+        },
+    )
+    assert r2.status_code == 200, r2.text
+
+    dl = client.get(f"/api/v1/invoice/download/{task_id}?preview=true")
+    doc = fitz.open(stream=dl.content, filetype="pdf")
+    try:
+        assert doc.page_count == 1
+        page = doc[0]
+        assert page.rect.width > page.rect.height
+
+        pix = page.get_pixmap(dpi=72)
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        nonwhite = (arr < 245).any(axis=2)
+        ys_all, xs_all = nonwhite.nonzero()
+        assert len(xs_all) > 0
+
+        # 1) 左侧 30mm（~85pt）装订线保留空白
+        assert xs_all.min() >= 80, f"内容侵入左侧装订线: x_min={xs_all.min()}"
+
+        # 2) 内容横向覆盖右侧内容区主体（而非旧 Bug 的 ~191pt 中央窄条）
+        total_span_x = int(xs_all.max() - xs_all.min())
+        assert total_span_x > 600, f"内容未铺满右侧双槽: span_x={total_span_x}"
+
+        # 3) 左右两张发票分别落在左右槽位，且中线（~449pt）处存在缝隙
+        mid_x = 449
+        left_y, left_x = nonwhite[:, :mid_x].nonzero()
+        right_y, right_x = nonwhite[:, mid_x:].nonzero()
+        assert len(left_x) > 0 and len(right_x) > 0, "左右槽位必须各自存在发票内容"
+
+        left_xmax = int(left_x.max())
+        right_xmin = int(mid_x + right_x.min())
+        assert left_xmax < right_xmin, f"左右槽之间应有间隔: {left_xmax} vs {right_xmin}"
+
+        # 4) 单张缩印发票达到设计竖槽尺寸范围（约 127×169mm ≈ 360×480pt）
+        left_w = int(left_x.max() - left_x.min())
+        left_h = int(left_y.max() - left_y.min())
+        right_w = int(right_x.max() - right_x.min())
+        right_h = int(right_y.max() - right_y.min())
+        assert left_w >= 320 and left_h >= 430, f"左票尺寸异常偏小: {left_w}×{left_h}"
+        assert right_w >= 320 and right_h >= 430, f"右票尺寸异常偏小: {right_w}×{right_h}"
+    finally:
+        doc.close()
 
 
 def test_paste_sheet_stacked_default_unchanged(client):
