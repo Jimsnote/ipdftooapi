@@ -77,13 +77,16 @@ class InvoiceMerger:
         page_numbers: bool = True,
         binding_mm: float = 0,
         layout: str = "stacked",
+        rotate_to_fit: bool = False,
     ) -> Dict[str, Any]:
         """Render analyzed invoices into A4 PDF with grid layout.
 
         layout:
         - "stacked"（默认）：竖版 A4，per_page 任意档，行为与历史版本完全一致；
+          当 rotate_to_fit=True 且格子为竖向矩形（slot_h > slot_w，如 4 张 2×2、9 张 3×3）时，
+          自动将横版发票逆时针旋转 90° 放大填充，本身为竖版的发票保持正向不旋转；
         - "paste_sheet"：横版 A4 + 左侧装订线 gutter（binding_mm，默认 30mm），
-          per_page 仅支持 2（1 行 2 列 portrait 槽，发票旋转 90°）或 4（2×2 槽，正放）。
+          per_page 仅支持 2（1 行 2 列 portrait 槽，横版发票旋转 90° 竖贴）或 4（2×2 槽，正放）。
           统一化方案 §11 / 用户确认的凭证粘贴样式。
         """
         if not self._infos:
@@ -144,6 +147,7 @@ class InvoiceMerger:
 
         slot_w = (inner_w - gap_px * (cols - 1)) / cols
         slot_h = (inner_h - gap_px * (rows - 1)) / rows
+        slot_is_portrait = slot_h > slot_w
 
         all_pages: List[fitz.Page] = []
         docs: List[fitz.Document] = []
@@ -180,11 +184,14 @@ class InvoiceMerger:
                     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
                     pix = None  # 及时释放像素缓冲（26MB/页级别）
 
-                    # paste_sheet 的 2 张档：发票旋转 90° 竖贴（内容正向可读）
-                    if rotate_deg:
-                        img = img.rotate(rotate_deg, expand=True)
-
                     # Fit to slot preserving aspect
+                    iw, ih = img.size
+                    # 仅对横版发票（iw > ih）在竖向槽位中旋转 90°，防止混传竖版发票时被误转横缩水
+                    if paste and rotate_deg and iw > ih:
+                        img = img.rotate(rotate_deg, expand=True)
+                    elif not paste and rotate_to_fit and slot_is_portrait and iw > ih:
+                        img = img.rotate(90, expand=True)
+
                     iw, ih = img.size
                     ratio = iw / ih
                     slot_ratio = slot_w / slot_h
@@ -272,4 +279,5 @@ class InvoiceMerger:
             "page_count": total_pages,
             "output_path": output_path,
             "layout": layout,
+            "rotate_to_fit": bool(rotate_to_fit and not paste),
         }

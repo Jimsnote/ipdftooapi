@@ -375,6 +375,147 @@ def test_paste_sheet_2up_side_by_side_geometry(client):
         doc.close()
 
 
+def _measure_stacked_top_left_slot(
+    client, per_page: int, count: int, cols: int, rows: int, rotate_flag: str
+) -> tuple[int, int]:
+    """合并 200×150mm 横版发票并测量竖版 A4 左上格（72 DPI）实际绘制尺寸。"""
+    import numpy as np
+
+    doc = fitz.open()
+    page = doc.new_page(width=567.0, height=425.0)
+    page.draw_rect(
+        fitz.Rect(4, 4, 563, 421),
+        color=(0.75, 0.1, 0.1),
+        fill=(0.96, 0.88, 0.88),
+        width=2,
+    )
+    buf = io.BytesIO()
+    doc.save(buf)
+    doc.close()
+    sample = buf.getvalue()
+
+    files = [("files", (f"inv{i}.pdf", sample, "application/pdf")) for i in range(count)]
+    r = client.post("/api/v1/invoice/analyze", files=files)
+    assert r.status_code == 200, r.text
+    task_id = r.json()["task_id"]
+
+    r2 = client.post(
+        "/api/v1/invoice/merge",
+        data={
+            "task_id": task_id,
+            "per_page": per_page,
+            "margin": "standard",
+            "crop_marks": "false",
+            "page_numbers": "false",
+            "layout": "stacked",
+            "rotate_to_fit": rotate_flag,
+        },
+    )
+    assert r2.status_code == 200, r2.text
+
+    dl = client.get(f"/api/v1/invoice/download/{task_id}?preview=true")
+    out_doc = fitz.open(stream=dl.content, filetype="pdf")
+    try:
+        assert out_doc.page_count == 1
+        out_page = out_doc[0]
+        assert out_page.rect.height > out_page.rect.width, "应保持竖版 A4"
+        pix = out_page.get_pixmap(dpi=72)
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        nonwhite = (arr < 245).any(axis=2)
+        qy, qx = nonwhite[: pix.height // rows, : pix.width // cols].nonzero()
+        return int(qx.max() - qx.min()), int(qy.max() - qy.min())
+    finally:
+        out_doc.close()
+
+
+def test_stacked_4up_vertical_enlarges_landscape_invoices(client):
+    """标准竖版 A4 下，4 张档 rotate_to_fit=True 仅旋转放大横版发票，面积显著大于正放横排。"""
+    horiz_w, horiz_h = _measure_stacked_top_left_slot(client, 4, 4, 2, 2, "false")
+    vert_w, vert_h = _measure_stacked_top_left_slot(client, 4, 4, 2, 2, "true")
+    assert horiz_w > horiz_h and horiz_h <= 220, f"4 张横排应保持横形小尺寸: {horiz_w}×{horiz_h}"
+    assert vert_h > vert_w and vert_h >= 310, f"4 张竖排应旋转放大填充竖槽: {vert_w}×{vert_h}"
+
+
+def test_stacked_9up_vertical_enlarges_landscape_invoices(client):
+    """标准竖版 A4 下，9 张 3×3 档开启 rotate_to_fit 后旋转放大填充竖槽，避免字号过小。"""
+    horiz_w, horiz_h = _measure_stacked_top_left_slot(client, 9, 2, 3, 3, "false")
+    vert_w, vert_h = _measure_stacked_top_left_slot(client, 9, 2, 3, 3, "true")
+    assert horiz_w > horiz_h and horiz_h <= 145, f"9 张横排应保持横形小尺寸: {horiz_w}×{horiz_h}"
+    assert vert_h > vert_w and vert_h >= 210, f"9 张竖排应旋转放大填充竖槽: {vert_w}×{vert_h}"
+
+
+def test_portrait_invoice_not_rotated_in_portrait_slots(client):
+    """混传原本就是竖版的发票时，paste_sheet 2 张与 stacked 4 张竖排均不得误将其转横。"""
+    import numpy as np
+
+    def _rect_pdf(w: float, h: float) -> bytes:
+        doc = fitz.open()
+        page = doc.new_page(width=w, height=h)
+        page.draw_rect(fitz.Rect(4, 4, w - 4, h - 4), color=(0.1, 0.2, 0.8), fill=(0.9, 0.92, 0.98), width=2)
+        buf = io.BytesIO()
+        doc.save(buf)
+        doc.close()
+        return buf.getvalue()
+
+    files = [
+        ("files", ("land.pdf", _rect_pdf(567.0, 425.0), "application/pdf")),
+        ("files", ("port.pdf", _rect_pdf(425.0, 567.0), "application/pdf")),
+    ]
+    r = client.post("/api/v1/invoice/analyze", files=files)
+    assert r.status_code == 200, r.text
+    task_id = r.json()["task_id"]
+
+    # 1) stacked 4 张竖排：第 2 张原竖票在右上格保持竖向高大（不缩成 <= 210pt 的横条）
+    r_stacked = client.post(
+        "/api/v1/invoice/merge",
+        data={
+            "task_id": task_id,
+            "per_page": 4,
+            "crop_marks": "false",
+            "page_numbers": "false",
+            "layout": "stacked",
+            "rotate_to_fit": "true",
+        },
+    )
+    assert r_stacked.status_code == 200, r_stacked.text
+    dl1 = client.get(f"/api/v1/invoice/download/{task_id}?preview=true")
+    doc1 = fitz.open(stream=dl1.content, filetype="pdf")
+    try:
+        pix = doc1[0].get_pixmap(dpi=72)
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        nonwhite = (arr < 245).any(axis=2)
+        ry, rx = nonwhite[: pix.height // 2, pix.width // 2 :].nonzero()
+        rw, rh = int(rx.max() - rx.min()), int(ry.max() - ry.min())
+        assert rh > rw and rh >= 300, f"stacked 竖槽中的原竖票被误转横: {rw}×{rh}"
+    finally:
+        doc1.close()
+
+    # 2) paste_sheet 2 张档：第 2 张原竖票在右槽也保持竖向高大（不缩成 <= 280pt 的横条）
+    r_paste = client.post(
+        "/api/v1/invoice/merge",
+        data={
+            "task_id": task_id,
+            "per_page": 2,
+            "crop_marks": "false",
+            "page_numbers": "false",
+            "layout": "paste_sheet",
+            "binding_mm": 30,
+        },
+    )
+    assert r_paste.status_code == 200, r_paste.text
+    dl2 = client.get(f"/api/v1/invoice/download/{task_id}?preview=true")
+    doc2 = fitz.open(stream=dl2.content, filetype="pdf")
+    try:
+        pix = doc2[0].get_pixmap(dpi=72)
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        nonwhite = (arr < 245).any(axis=2)
+        ry, rx = nonwhite[:, 449:].nonzero()
+        rw, rh = int(rx.max() - rx.min()), int(ry.max() - ry.min())
+        assert rh > rw and rh >= 420, f"paste_sheet 右槽中的原竖票被误转横: {rw}×{rh}"
+    finally:
+        doc2.close()
+
+
 def test_paste_sheet_stacked_default_unchanged(client):
     """不传 layout → stacked 竖版 A4（向后兼容回归）。"""
     files = [("files", ("inv.pdf", _pdf_bytes(1), "application/pdf"))]

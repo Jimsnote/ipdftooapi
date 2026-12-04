@@ -152,6 +152,7 @@ async def merge_invoices(
     page_numbers: bool = Form(True),
     layout: str = Form("stacked"),
     binding_mm: float = Form(0),
+    rotate_to_fit: bool = Form(False),
     order: str = Form(""),
 ):
     task_dir = get_task_dir(TEMP_DIR, task_id)
@@ -213,6 +214,7 @@ async def merge_invoices(
             page_numbers=page_numbers,
             layout=layout if layout in ("stacked", "paste_sheet") else "stacked",
             binding_mm=max(0.0, min(binding_mm, 80.0)),
+            rotate_to_fit=rotate_to_fit,
         )
 
         download_url = f"/api/v1/invoice/download/{task_id}"

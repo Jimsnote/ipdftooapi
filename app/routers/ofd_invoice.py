@@ -116,6 +116,7 @@ def merge_ofd_invoices(
     page_numbers: bool = Form(True),
     layout: str = Form("stacked"),
     binding_mm: float = Form(0),
+    rotate_to_fit: bool = Form(False),
     response: Response = None,
 ):
     _apply_deprecation(response, "/api/v1/ofd-invoice/merge", "/api/v1/invoice/merge")
@@ -152,6 +153,7 @@ def merge_ofd_invoices(
             page_numbers=page_numbers,
             layout=layout if layout in ("stacked", "paste_sheet") else "stacked",
             binding_mm=max(0.0, min(binding_mm, 80.0)),
+            rotate_to_fit=rotate_to_fit,
         )
 
         download_url = f"/api/v1/ofd-invoice/download/{task_id}"
